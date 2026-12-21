@@ -25,8 +25,8 @@ Choose a monitor or window, turn on the audio sources you need, and press **Reco
 ## Windows x64 preview
 
 1. Install [OBS Studio 33.0.3 x64](https://github.com/obsproject/obs-studio/releases/tag/33.0.3) in its default location. OBS does not need to be open.
-2. Download **T-Rex-Recorder-win64.zip** from [Releases](https://github.com/thkrafin/t-rex-recorder/releases), extract it to a writable folder and double-click **T-Rex Recorder.cmd**. On first launch this stages the required OBS components locally.
-3. For trimming, file recovery and playback, place `ffmpeg.exe`, `ffprobe.exe` and `ffplay.exe` from [FFmpeg](https://ffmpeg.org/download.html) beside `recorder-ui.exe` (playback and timestamp seeking use `ffplay`).
+2. Download **T-Rex-Recorder-Setup.exe** from [Releases](https://github.com/thkrafin/t-rex-recorder/releases) and run it once. One file does everything: it installs to `%LOCALAPPDATA%\T-Rex Recorder`, adds a desktop shortcut (an existing shortcut is never replaced) and starts the recorder. On first launch this stages the required OBS components locally; quit with **••• → Quit**.
+3. For a portable copy instead, download **T-Rex-Recorder-win64.zip**, extract it to a writable folder and double-click **T-Rex Recorder.cmd**. Both packages already include `ffmpeg.exe`, `ffprobe.exe` and `ffplay.exe` (trimming, file recovery and playback use them).
 
 Tested on AMD Ryzen 7 PRO 5850U with Radeon graphics. Webcam compositing was tested with a synthetic feed. Physical webcam capture, extended audio synchronization, NVIDIA and Intel hardware remain unverified.
 

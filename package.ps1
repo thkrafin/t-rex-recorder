@@ -26,3 +26,32 @@ try {
 } finally {
     if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial }
 }
+
+# Single-file installer: [stub][zip payload]["TREXPKG1"][u64 payload size].
+$stub = Join-Path $PSScriptRoot '.setup-stub.exe'
+$setup = Join-Path $PSScriptRoot 'T-Rex-Recorder-Setup.exe'
+$clang = Join-Path $PSScriptRoot 'llvm-mingw-20240619-ucrt-x86_64\bin\clang++.exe'
+if (!(Test-Path -LiteralPath $clang)) { throw 'llvm-mingw toolchain is missing; run setup.ps1 first.' }
+if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'ffmpeg.exe'))) { throw 'ffmpeg.exe is missing beside this script.' }
+& $clang -O2 -std=c++20 -mwindows -static (Join-Path $PSScriptRoot 'installer.cpp') -o $stub -lshell32 -luser32
+if ($LASTEXITCODE) { throw 'Installer stub build failed.' }
+try {
+    if (Test-Path -LiteralPath $setup) { Remove-Item -LiteralPath $setup -Force }
+    $zipFile = Get-Item -LiteralPath $archive
+    $stream = [IO.File]::Open($setup, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+    try {
+        foreach ($part in @((Get-Item -LiteralPath $stub).FullName, $zipFile.FullName)) {
+            $bytes = [IO.File]::ReadAllBytes($part)
+            $stream.Write($bytes, 0, $bytes.Length)
+        }
+        $magic = [Text.Encoding]::ASCII.GetBytes('TREXPKG1')
+        $stream.Write($magic, 0, $magic.Length)
+        $size = [BitConverter]::GetBytes([uint64]$zipFile.Length)
+        $stream.Write($size, 0, $size.Length)
+    } finally {
+        $stream.Dispose()
+    }
+} finally {
+    Remove-Item -LiteralPath $stub -Force -ErrorAction SilentlyContinue
+}
+Get-Item -LiteralPath $setup
