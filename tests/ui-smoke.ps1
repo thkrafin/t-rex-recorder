@@ -19,10 +19,10 @@ function Push($msg){
 try{
  $connected=$pipe.BeginWaitForConnection($null,$null)
   $exe=if($Screenshots){'.\build-preview.exe'}else{'.\recorder-ui.exe'}
-  if($AutoHide){
+   if($AutoHide -or $Screenshots){
    $temp=New-Item -ItemType Directory -Path ("build-ui-test-"+[Guid]::NewGuid())
-   Copy-Item $exe $temp.FullName
-   Set-Content (Join-Path $temp.FullName 'hide-bar-while-recording.pref') '1'
+    Copy-Item $exe (Join-Path $temp.FullName 'recorder-ui.exe')
+    if($AutoHide){Set-Content (Join-Path $temp.FullName 'hide-bar-while-recording.pref') '1'}
    $exe=Join-Path $temp.FullName 'recorder-ui.exe'
   }
   $p=Start-Process $exe -PassThru
@@ -48,18 +48,25 @@ try{
   if($Screenshots){
    New-Item -ItemType Directory -Force docs | Out-Null
    function Snapshot($name){
+    $raw=Join-Path $temp.FullName 'build-preview.rgba'
+    $size=Join-Path $temp.FullName 'build-preview.size'
     Start-Sleep -Milliseconds 500
     $rect=[WindowCheck+Rect]::new()
     [void][WindowCheck]::GetWindowRect($h,[ref]$rect)
     Push '{"snapshot":true}'
-    Start-Sleep -Milliseconds 600
-    .\ffmpeg.exe -v error -y -f rawvideo -pix_fmt rgba -s (Get-Content build-preview.size) -i build-preview.rgba -frames:v 1 "docs/$name.png"
-    Remove-Item build-preview.rgba,build-preview.size
+    $deadline=[DateTime]::UtcNow.AddSeconds(8)
+    while(!(Test-Path $size)){
+     if([DateTime]::UtcNow -gt $deadline){throw "Snapshot timed out: $name"}
+     Start-Sleep -Milliseconds 100
+    }
+    .\ffmpeg.exe -v error -y -f rawvideo -pix_fmt rgba -s (Get-Content $size) -i $raw -frames:v 1 "docs/$name.png"
+    if($LASTEXITCODE){throw "Snapshot conversion failed: $name"}
+    Remove-Item $raw,$size
    }
    Snapshot 'dock'
    Push '{"fps":60,"mute":false,"camera":true,"system":true,"last":"","recording":true,"elapsed":83}'
    Snapshot 'recording'
-   Push '{"fps":60,"mute":false,"camera":false,"system":true,"recording":false,"last":"Clips\\Class recording.mp4","drops":0,"seconds":60,"encoder":"h264_texture_amf","ms":1.03,"sharp":false}'
+   Push '{"fps":30,"mute":false,"camera":false,"system":true,"recording":false,"last":"","drops":0,"seconds":60,"encoder":"h264_texture_amf","ms":1.03,"sharp":false}'
    Push '{"controls":true}'
    Snapshot 'controls'
   }
@@ -71,5 +78,6 @@ try{
  'UI handshake, hide and restore passed'
 }finally{
  $pipe.Dispose()
- if($p -and !$p.WaitForExit(2500)){$p.Kill()}
+  if($p -and !$p.WaitForExit(2500)){$p.Kill();$p.WaitForExit()}
+  if($temp){Remove-Item -LiteralPath $temp.FullName -Recurse -Force}
 }
