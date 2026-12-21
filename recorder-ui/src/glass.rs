@@ -30,13 +30,13 @@ pub(super) fn configure(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
     ctx.style_mut(|style| {
         use egui::TextStyle::*;
-        style.text_styles.insert(Heading, bold(21.));
-        style.text_styles.insert(Body, FontId::proportional(14.));
-        style.text_styles.insert(Button, bold(13.5));
-        style.text_styles.insert(Small, FontId::proportional(12.));
-        style.spacing.item_spacing = vec2(7., 7.);
-        style.spacing.button_padding = vec2(10., 5.);
-        style.spacing.interact_size.y = 26.;
+        style.text_styles.insert(Heading, bold(17.));
+        style.text_styles.insert(Body, FontId::proportional(13.));
+        style.text_styles.insert(Button, bold(12.5));
+        style.text_styles.insert(Small, FontId::proportional(11.5));
+        style.spacing.item_spacing = vec2(6., 6.);
+        style.spacing.button_padding = vec2(9., 4.);
+        style.spacing.interact_size.y = 24.;
         style.spacing.combo_height = 196.;
         style.animation_time = 0.15;
         let v = &mut style.visuals;
@@ -51,48 +51,22 @@ pub(super) fn configure(ctx: &egui::Context) {
         v.widgets.hovered.bg_stroke = Stroke::new(1., Color::from_white_alpha(52));
         v.widgets.active.bg_stroke = Stroke::new(1., MINT);
         for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
-            w.corner_radius = 8.into();
+            w.corner_radius = 7.into();
         }
         v.extreme_bg_color = Color::from_rgb(17, 22, 32);
-        v.window_fill = Color::from_rgb(33, 39, 51);
-        v.window_stroke = Stroke::new(1., Color::from_white_alpha(40));
-        v.window_corner_radius = 12.into();
+        v.window_fill = Color::from_rgb(26, 31, 42);
+        v.window_stroke = Stroke::new(1., Color::from_white_alpha(44));
+        v.window_corner_radius = 14.into();
         v.selection.bg_fill = ACTIVE;
         v.selection.stroke = Stroke::new(1., MINT);
         v.hyperlink_color = MINT;
     });
 }
 
-// A translucent base keeps desktop acrylic visible; the upper reflected light
-// fades before the settings surface, even without the OS compositor effect.
-pub(super) fn surface(p: &Painter, rect: Rect, acrylic: bool) {
-    let tint = Color::from_rgba_unmultiplied(19, 24, 36, if acrylic { 199 } else { 247 });
-    p.rect_filled(rect, 22, tint);
-    let mut mesh = egui::Mesh::default();
-    let top = rect.top() + 1.;
-    let bottom = rect.bottom().min(top + 104.);
-    let shine = |a: u8| Color::from_rgba_unmultiplied(186, 209, 243, a);
-    // Quadrant steps hug the curved glass rather than drawing a square highlight.
-    for i in 0..=10 {
-        let angle = i as f32 * std::f32::consts::FRAC_PI_2 / 10.;
-        let inset = 1. + 21. * (1. - angle.sin());
-        let y = top + 21. * (1. - angle.cos());
-        mesh.colored_vertex(pos2(rect.left() + inset, y), shine(34 - i));
-        mesh.colored_vertex(pos2(rect.right() - inset, y), shine(21 - i));
-    }
-    mesh.colored_vertex(pos2(rect.left() + 22., bottom), Color::TRANSPARENT);
-    mesh.colored_vertex(pos2(rect.right() - 22., bottom), Color::TRANSPARENT);
-    for i in 0..11 {
-        let j = i * 2;
-        mesh.add_triangle(j, j + 1, j + 2);
-        mesh.add_triangle(j + 1, j + 3, j + 2);
-    }
-    p.add(egui::Shape::mesh(mesh));
-    for (inset, radius, width, alpha) in [(0., 22, 1.1, 132), (1.2, 21, 1.5, 23), (2.8, 20, 2., 7)] {
-        p.rect_stroke(rect.shrink(inset), radius,
-            Stroke::new(width, Color::from_rgba_unmultiplied(255, 212, 126, alpha)), StrokeKind::Inside);
-    }
-    p.hline(rect.left() + 22. ..= rect.right() - 22., top + 0.25, Stroke::new(0.75, Color::from_white_alpha(66)));
+// A flat slate panel: no acrylic, no shine, no trim — one solid fill, with
+// rounded corners letting the desktop read through the edges.
+pub(super) fn surface(p: &Painter, rect: Rect) {
+    p.rect_filled(rect, 14, Color::from_rgb(21, 25, 34));
 }
 
 #[derive(Copy, Clone)]
@@ -200,27 +174,27 @@ pub(super) fn hit(ui: &mut Ui, w: f32, h: f32, fill: Color) -> (Rect, Response) 
 }
 
 pub(super) fn icon_button(ui: &mut Ui, w: f32, icon: Icon, selected: bool, tip: impl Into<egui::WidgetText>) -> bool {
-    let (r, b) = hit(ui, w, 38., if selected { ACTIVE } else { Color::TRANSPARENT });
+    let (r, b) = hit(ui, w, 30., if selected { ACTIVE } else { Color::TRANSPARENT });
     draw(ui.painter(), icon, r.center(), if selected { MINT } else { TEXT });
     b.on_hover_text(tip).clicked()
 }
 
 pub(super) fn item(ui: &mut Ui, icon: Icon, title: &str, selected: bool, w: f32) -> Response {
-    let (r, b) = hit(ui, w, 31., if selected { ACTIVE } else { Color::TRANSPARENT });
+    let (r, b) = hit(ui, w, 28., if selected { ACTIVE } else { Color::TRANSPARENT });
     let c = if selected { MINT } else { MUTED };
-    draw(ui.painter(), icon, r.left_center() + vec2(18., 0.), c);
-    ui.painter().text(r.left_center() + vec2(37., 0.), Align2::LEFT_CENTER, title, bold(14.), c);
+    draw(ui.painter(), icon, r.left_center() + vec2(16., 0.), c);
+    ui.painter().text(r.left_center() + vec2(33., 0.), Align2::LEFT_CENTER, title, bold(13.), c);
     b
 }
 
 pub(super) fn switch(ui: &mut Ui, on: bool, label: &str) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(40., 24.), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(34., 20.), Sense::click());
     let t = ui.ctx().animate_bool(response.id, on);
     let p = ui.painter();
-    p.rect_filled(rect, 12, if on { MINT } else { Color::from_gray(89) });
-    p.circle_filled(rect.left_center() + vec2(12. + t * 16., 0.), 9., if on { ACTIVE } else { TEXT });
+    p.rect_filled(rect, 10, if on { MINT } else { Color::from_gray(89) });
+    p.circle_filled(rect.left_center() + vec2(10. + t * 14., 0.), 8., if on { ACTIVE } else { TEXT });
     if response.hovered() || response.has_focus() {
-        p.rect_stroke(rect.expand(1.), 13, Stroke::new(1., TEXT), StrokeKind::Outside);
+        p.rect_stroke(rect.expand(1.), 11, Stroke::new(1., TEXT), StrokeKind::Outside);
     }
     response.on_hover_text(label).clicked()
 }

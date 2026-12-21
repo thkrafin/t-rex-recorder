@@ -144,7 +144,6 @@ fn listen(mut input: File, ctx: egui::Context, inbox: Arc<Mutex<Inbox>>) {
 enum Pane { Closed, Sources, Preferences, Saved, Window, Note }
 
 struct Panel {
-    glass: bool,
     pane: Pane,
     logo: egui::TextureHandle,
     _tray: TrayIcon,
@@ -249,32 +248,32 @@ impl Panel {
             Pane::Preferences => (744., 416.),
             Pane::Sources => (dock::WIDTH, 416.),
             Pane::Saved => (dock::WIDTH, 238.),
-            Pane::Note => (width, 66.),
-            Pane::Window => (width, 102.),
+            Pane::Note => (width, 60.),
+            Pane::Window => (width, 96.),
         };
-        vec2(width, dock::HEIGHT + extra + if self.warning().is_some() { 38. } else { 0. })
+        vec2(width, dock::HEIGHT + extra + if self.warning().is_some() { 34. } else { 0. })
     }
 
     fn content(&mut self, ui: &mut Ui) {
         let screen = ui.max_rect();
-        glass::surface(ui.painter(), screen, self.glass);
+        glass::surface(ui.painter(), screen);
         let width = if self.recording() { dock::COMPACT } else { dock::WIDTH };
         let dock = Rect::from_min_size(screen.min + vec2((screen.width() - width) * 0.5 + 12., 0.), vec2(width - 24., dock::HEIGHT));
         self.dock(&mut ui.new_child(UiBuilder::new().max_rect(dock).layout(egui::Layout::left_to_right(Align::Center))));
         let mut y = dock.bottom();
         if let Some((warning, color, dismiss)) = self.warning() {
-            let r = Rect::from_min_size(egui::pos2(screen.left() + 20., y), vec2(screen.width() - 40., 30.));
+            let r = Rect::from_min_size(egui::pos2(screen.left() + 20., y), vec2(screen.width() - 40., 26.));
             let mut bar = ui.new_child(UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(Align::Center)));
             let label = egui::Label::new(egui::RichText::new(warning).color(color)).truncate();
-            bar.add_sized([r.width() - 38., 28.], label).on_hover_text(warning);
-            if dismiss && glass::icon_button(&mut bar, 30., glass::Icon::Close, false, "Dismiss") {
+            bar.add_sized([r.width() - 38., 26.], label).on_hover_text(warning);
+            if dismiss && glass::icon_button(&mut bar, 26., glass::Icon::Close, false, "Dismiss") {
                 if !self.error.is_empty() { self.error.clear(); } else { self.notice.clear(); }
             }
-            y += 38.;
+            y += 34.;
         }
         if self.pane == Pane::Closed { return; }
         ui.painter().hline(screen.left() + 18. ..= screen.right() - 18., y, Stroke::new(1., Color::from_white_alpha(24)));
-        let inset = if self.pane == Pane::Preferences { 16. } else { ((screen.width() - 559.) * 0.5).max(18.) };
+        let inset = if self.pane == Pane::Preferences { 16. } else { ((screen.width() - 524.) * 0.5).max(16.) };
         let r = Rect::from_min_max(egui::pos2(screen.left() + inset, y + 12.), screen.max - vec2(inset, 14.));
         if !r.is_positive() { return; }
         let mut child = ui.new_child(UiBuilder::new().max_rect(r));
@@ -369,7 +368,6 @@ pub fn run() -> eframe::Result {
         let (input, ctx, pending) = (pipe.try_clone()?, cc.egui_ctx.clone(), inbox.clone());
         thread::spawn(move || listen(input, ctx, pending));
         let mut app = Panel {
-            glass: window_vibrancy::apply_acrylic(cc, Some((22, 29, 44, 125))).is_ok(),
             pane: Pane::Closed,
             logo: cc.egui_ctx.load_texture("T-Rex", egui::ColorImage::from_rgba_unmultiplied([64, 64], LOGO), Default::default()),
             _tray: tray, pipe, inbox, status: Value::Null, devices: Value::Null, levels: [0.; 2],
