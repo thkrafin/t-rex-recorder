@@ -1,0 +1,17 @@
+/llvm*
+/cmake-*/
+/*.zip
+/obs-studio*/
+/obs.tar.gz
+/json.hpp
+/target
+/recorder-ui/target
+/build*/
+/build-icon.o
+/*.exe
+/*.lib
+/*.dll
+/*.def
+/runtime
+/Clips
+/*.log
