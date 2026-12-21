@@ -15,3 +15,8 @@
 /runtime
 /Clips
 /*.log
+/recording-folder.json*
+/recorder-preferences.json*
+/whisper/
+/.whisper-install-*/
+/hide-bar-while-recording.pref

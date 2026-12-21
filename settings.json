@@ -3,5 +3,8 @@
   "seconds":60, "memoryMB":256, "diskGB":40,
   "container":"mp4", "target":0, "dxgi":false,
   "desktopGain":0.72, "micGain":1.0, "split":false, "gate":false, "agc":true, "mute":false,
-  "toggle":120, "save":121, "muteKey":119, "overlay":90
+  "system":true, "micDevice":"default", "systemDevice":"default", "micProfile":"Auto",
+  "audioOnly":false, "highlight":false, "zoom":false, "blur":false,
+  "countdown":0, "duration":0,
+  "toggle":120, "save":121, "muteKey":119, "overlay":90, "pause":118, "bookmark":66
 }

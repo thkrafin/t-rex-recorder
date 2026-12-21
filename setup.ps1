@@ -22,9 +22,10 @@ if(!(Test-Path obs-studio-33.0.3/libobs/obs.h)){
 # Supply the compiler-runtime and exception-unwinding archive names expected by Rust GNU.
 Copy-Item "$tool/lib/clang/18/lib/windows/libclang_rt.builtins-x86_64.a" "$tool/x86_64-w64-mingw32/lib/libgcc.a"
 Copy-Item "$tool/x86_64-w64-mingw32/lib/libunwind.a" "$tool/x86_64-w64-mingw32/lib/libgcc_eh.a"
-if(!(Test-Path ffmpeg.exe)){
+$missing = @('ffmpeg.exe','ffprobe.exe','ffplay.exe' | Where-Object {!(Test-Path $_)} | ForEach-Object {"*/bin/$_"})
+if($missing.Count){
     Download 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' 'ffmpeg.zip' 'B9BBBB3ACECE000CBEEC994F856649354E52C773807841E78908374B24D658FD'
-    tar -xf ffmpeg.zip --strip-components 2 '*/bin/ffmpeg.exe' '*/bin/ffprobe.exe'
+    tar.exe -xf ffmpeg.zip --strip-components 2 @missing
     if($LASTEXITCODE){throw 'Extracting FFmpeg failed'}
 }
 & .\build.ps1

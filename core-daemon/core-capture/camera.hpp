@@ -1,12 +1,23 @@
 #pragma once
-#include "capture.hpp"
+#include "frame.hpp"
 struct Camera {
   decltype(source("", "", {})) cam;
+  decltype(cam) frame;
+  int style = 0;
+  bool blur = false;
   std::unique_ptr<obs_display_t, Drop<obs_display_destroy>> display;
   obs_sceneitem_t *item = nullptr;
   HWND hwnd = nullptr;
   int side = 184;
   int pixels = 0;
+  bool sizing = false;
+  int initialSide = 0;
+  POINT dragStart{};
+  bool onResizeEdge(POINT client) const {
+    // The diagonal edge is inside the hit region for rounded and circular
+    // frames.
+    return client.x > side * 0.68 && client.y > side * 0.68;
+  }
   std::atomic<bool> mirror = true;
   static void draw(void *p, uint32_t, uint32_t) {
     auto &self = *static_cast<Camera *>(p);
@@ -68,11 +79,41 @@ struct Camera {
     auto self = reinterpret_cast<Camera *>(GetWindowLongPtrW(h, GWLP_USERDATA));
     if (!self)
       return DefWindowProcW(h, msg, w, l);
+    if (msg == WM_SETCURSOR && LOWORD(l) == HTCLIENT) {
+      POINT p{};
+      if (GetCursorPos(&p) && ScreenToClient(h, &p) && self->onResizeEdge(p)) {
+        SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32642)));
+        return TRUE;
+      }
+    }
     if (msg == WM_LBUTTONDOWN) {
+      POINT p{short(LOWORD(l)), short(HIWORD(l))};
+      if (self->onResizeEdge(p)) {
+        self->dragStart = p;
+        self->initialSide = self->side;
+        SetCapture(h);
+        self->sizing = GetCapture() == h;
+        return 0;
+      }
       ReleaseCapture();
       SendMessageW(h, WM_NCLBUTTONDOWN, HTCAPTION, 0);
       return 0;
     }
+    if (msg == WM_MOUSEMOVE && self->sizing) {
+      POINT p{short(LOWORD(l)), short(HIWORD(l))};
+      {
+        int delta =
+            int((p.x - self->dragStart.x + p.y - self->dragStart.y) / 2);
+        self->resize(std::clamp(self->initialSide + delta, 96, 480));
+      }
+      return 0;
+    }
+    if (msg == WM_LBUTTONUP && self->sizing) {
+      ReleaseCapture();
+      return 0;
+    }
+    if (msg == WM_CAPTURECHANGED)
+      self->sizing = false;
     if (msg == WM_RBUTTONUP) {
       self->mirror = !self->mirror;
       self->position();
@@ -103,9 +144,32 @@ struct Camera {
       return 0;
     return DefWindowProcW(h, msg, w, l);
   }
+  CameraFrameFilter *frameFilter() const {
+    return static_cast<CameraFrameFilter *>(obs_obj_get_data(frame.get()));
+  }
+  void setBlur(bool enabled) {
+    if (frame)
+      frameFilter()->setBlur(enabled);
+    blur = enabled;
+  }
+  const char *blurStatus() const {
+    return blur && frame ? frameFilter()->status.load() : "off";
+  }
+  void setStyle(int index) {
+    check(index >= 0 && size_t(index) < cameraFrames.size(),
+          "Unknown camera frame");
+    style = index;
+    auto data = settings({{"style", index}});
+    obs_source_update(frame.get(), data.get());
+    if (hwnd)
+      resize(side);
+  }
   void resize(int n) {
     side = n;
-    auto region = CreateEllipticRgn(0, 0, n, n);
+    int corner = int(n * (style == 2 ? 0.14 : 0.34));
+    auto region = style < 2
+                      ? CreateEllipticRgn(0, 0, n, n)
+                      : CreateRoundRectRgn(0, 0, n + 1, n + 1, corner, corner);
     if (region && !SetWindowRgn(hwnd, region, FALSE))
       DeleteObject(region);
     SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, n, n, SWP_NOMOVE | SWP_NOACTIVATE);
@@ -153,11 +217,12 @@ struct Camera {
                         {"cx", d},
                         {"cy", d}});
     obs_source_filter_add(cam.get(), crop.get());
-    auto mask =
-        source(obs_get_latest_input_type_id("mask_filter"), "Circle",
-               {{"image_path", (root / "assets/circle.png").generic_string()},
-                {"stretch", true}});
-    obs_source_filter_add(cam.get(), mask.get());
+    frame = source("trex_camera_frame", "Camera frame", {{"style", style}});
+    auto filter = frameFilter();
+    check(filter, "Camera frame unavailable");
+    filter->modelPath = root / "assets/selfie-segmentation.onnx";
+    filter->setBlur(blur);
+    obs_source_filter_add(cam.get(), frame.get());
     WNDCLASSW cls{};
     cls.hInstance = GetModuleHandleW(nullptr);
     cls.lpfnWndProc = proc;

@@ -1,4 +1,4 @@
-param([switch]$Screenshots)
+param([switch]$Screenshots,[switch]$AutoHide)
 $ErrorActionPreference='Stop'
 Set-Location "$PSScriptRoot\.."
 Add-Type @'
@@ -19,6 +19,12 @@ function Push($msg){
 try{
  $connected=$pipe.BeginWaitForConnection($null,$null)
   $exe=if($Screenshots){'.\build-preview.exe'}else{'.\recorder-ui.exe'}
+  if($AutoHide){
+   $temp=New-Item -ItemType Directory -Path ("build-ui-test-"+[Guid]::NewGuid())
+   Copy-Item $exe $temp.FullName
+   Set-Content (Join-Path $temp.FullName 'hide-bar-while-recording.pref') '1'
+   $exe=Join-Path $temp.FullName 'recorder-ui.exe'
+  }
   $p=Start-Process $exe -PassThru
  if(!$connected.AsyncWaitHandle.WaitOne(8000)){throw 'No UI connection'}
  $pipe.EndWaitForConnection($connected)
@@ -32,6 +38,13 @@ try{
  $r=[WindowCheck+Rect]::new()
  if(![WindowCheck]::GetWindowRect($h,[ref]$r)){throw 'Missing window'}
   "Dock: $($r.right-$r.x) x $($r.bottom-$r.y)"
+  if($AutoHide){
+   foreach($state in 'true','false'){
+    Push ('{"recording":'+$state+'}')
+    Start-Sleep -Milliseconds 500
+    if([WindowCheck]::IsWindowVisible($h) -ne ($state -eq 'false')){throw 'Auto-hide/restore failed'}
+   }
+  }
   if($Screenshots){
    New-Item -ItemType Directory -Force docs | Out-Null
    function Snapshot($name){

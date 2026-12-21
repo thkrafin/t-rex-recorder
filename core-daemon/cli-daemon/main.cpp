@@ -1,5 +1,5 @@
 #include "core-capture/camera.hpp"
-#include "encoder/output.hpp"
+#include "self_test.hpp"
 #include <sddl.h>
 struct Pipe {
   HANDLE h = INVALID_HANDLE_VALUE;
@@ -81,17 +81,25 @@ int main(int argc, char **argv) try {
   check(n && n < 32768, "Executable location");
   auto root =
       fs::path(exe).parent_path().parent_path().parent_path().parent_path();
-  J c = J::object();
-  std::ifstream conf(root / "settings.json");
-  if (conf)
-    conf >> c;
+  string mode = argc > 1 ? argv[1] : "";
+  fs::path testRoot;
+  if (mode == "--self-test" || mode == "--self-test-controls") {
+    testRoot = testControls();
+    if (mode == "--self-test-controls")
+      return 0;
+  }
+  Preferences prefs(testRoot.empty() ? root : testRoot);
+  const auto &c = prefs.config;
   fs::current_path(root / "runtime/bin/64bit");
   Runtime rt;
   rt.setup(c);
-  string mode = argc > 1 ? argv[1] : "";
-  auto list = targets();
+  CameraFrameFilter::registerType();
+  auto frameName = c.value("cameraFrame", "Plain");
+  auto frameIt = std::find(cameraFrames.begin(), cameraFrames.end(), frameName);
+  int frameIndex =
+      frameIt == cameraFrames.end() ? 0 : int(frameIt - cameraFrames.begin());
   if (mode == "--caps") {
-    std::cout << capabilities().dump() << "\n" << list.dump(2) << "\n";
+    std::cout << capabilities().dump() << "\n" << targets().dump(2) << "\n";
     auto devices =
         own<obs_properties_destroy>(obs_get_source_properties("dshow_input"));
     auto p = obs_properties_get(devices.get(), "video_device_id");
@@ -109,14 +117,23 @@ int main(int argc, char **argv) try {
     obs_set_output_source(0, obs_scene_get_source(scene.get()));
     Camera test;
     test.open(scene.get(), root, true);
-    Output output(root, c, false, true);
+    Output output(testRoot, c, false, true);
     auto t = GetTickCount64();
     for (int i = 0; i < 150; i++) {
       MSG m;
       while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE))
         DispatchMessageW(&m);
-      if (i == 40)
-        test.resize(144);
+      if (i == 40) {
+        SendMessageW(test.hwnd, WM_LBUTTONDOWN, MK_LBUTTON,
+                     MAKELPARAM(145, 145));
+        SendMessageW(test.hwnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(225, 225));
+        SendMessageW(test.hwnd, WM_LBUTTONUP, 0, MAKELPARAM(225, 225));
+        check(test.side == 264, "Camera corner resize");
+        SendMessageW(test.hwnd, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), 0);
+        check(test.side == 248, "Camera wheel resize");
+      }
+      if (i == 15 || i == 55 || i == 100)
+        test.setStyle(i == 15 ? 1 : i == 55 ? 2 : 3);
       if (i == 65)
         SendMessageW(test.hwnd, WM_RBUTTONUP, 0, 0);
       if (i == 95)
@@ -129,10 +146,58 @@ int main(int argc, char **argv) try {
         Sleep(DWORD(due - now));
     }
     output.stop();
-    output.configure(true);
+    auto destination = testRoot / fs::path(u8"Clips – lecture");
+    output.setFolder(destination);
+    output.configure(false, false, 60, 720);
+    Recording session(output, c);
     output.start();
-    Sleep(3200);
-    output.stop();
+    Sleep(1600);
+    session.mark("Lecture");
+    output.pause(true);
+    auto pausedAt = output.elapsed(), buffered = output.replaySeconds();
+    Sleep(1050);
+    check(output.paused() && !output.replayReady() &&
+              output.elapsed() == pausedAt && output.replaySeconds() == buffered,
+          "Video pause must freeze recording and shared replay");
+    output.pause(false);
+    Sleep(1600);
+    check(output.replayReady() && output.elapsed() > pausedAt &&
+              output.replaySeconds() > buffered,
+          "Resume must restore both recording and replay");
+    output.save();
+    session.finish();
+    checkResumedMedia(root, output.recorded, false, double(pausedAt));
+    check(output.recorded.parent_path() == destination &&
+              fs::exists(output.recorded) &&
+              J::parse(std::ifstream(notesFor(output.recorded))).at(0).at("text") ==
+                  "Lecture",
+          "Custom recording folder export with notes");
+    for (int wait = 0; wait < 60; wait++) {
+      if (fs::directory_iterator(destination) != fs::directory_iterator{}) {
+        bool found = false;
+        for (const auto &e : fs::directory_iterator(destination))
+          if (e.path().filename().native().starts_with(L"Replay-")) {
+            check(!fs::exists(notesFor(e.path())), "Replay inherited notes");
+            found = true;
+          }
+        if (found)
+          break;
+      }
+      Sleep(100);
+      check(wait < 59, "Custom replay folder export");
+    }
+    for (auto [height, rate] : {std::pair{720, 30}, std::pair{1080, 60}}) {
+      output.configure(true, false, rate, height);
+      output.start();
+      Sleep(2200);
+      output.pause(true);
+      Sleep(300);
+      output.pause(false);
+      Sleep(400);
+      output.stop();
+    }
+    testNotesAndRecovery(output, root, testRoot);
+    checkMicProfiles(c);
     return 0;
   }
   Pipe pipe;
@@ -147,9 +212,13 @@ int main(int argc, char **argv) try {
     CloseHandle(process.hProcess);
   }
   Capture cap;
+  auto list = targets();
   auto selected = list.at(c.value("target", 0));
   cap.select(selected, c.value("dxgi", false));
   Audio audio(c);
+  bool blur = c.value("blur", false);
+  bool highlight = c.value("highlight", false);
+  bool zoom = c.value("zoom", false);
   std::unique_ptr<Camera> camera;
   auto webcam = [&] {
     if (camera) {
@@ -157,120 +226,281 @@ int main(int argc, char **argv) try {
       return;
     }
     auto fresh = std::make_unique<Camera>();
+    fresh->style = frameIndex;
+    fresh->blur = blur;
     fresh->open(cap.scene.get(), root);
     camera = std::move(fresh);
   };
+  auto applySelection = [&](const J &target) {
+    cap.select(target);
+    selected = target;
+    if (camera)
+      camera->attach(cap.scene.get());
+  };
   if (argc > 3 && string(argv[3]) == "--camera")
     webcam();
-  Output out(root, c, audio.split, mode == "--record");
+  bool immediate = mode == "--record" && !c.value("audioOnly", false);
+  Output out(root, c, audio.split, immediate);
+  Recording session(out, c);
   check(SetConsoleCtrlHandler(ctrl, TRUE), "console handler");
-  auto end = argc > 2 && mode == "--record"
-                 ? GetTickCount64() + 1000ULL * std::stoul(argv[2])
-                 : 0;
-  const char *commands[] = {"toggle", "save", "mute", "overlay"};
-  int keys[] = {VK_F9, VK_F10, VK_F8, 'Z'};
-  for (int i = 0; i < 4; i++)
-    if (!RegisterHotKey(nullptr, i + 1, MOD_ALT | MOD_NOREPEAT,
-                        c.value(i == 2 ? "muteKey" : commands[i], keys[i])))
-      std::cerr << "Hotkey unavailable: " << commands[i] << "\n";
-  ULONGLONG next = 0;
+  if (mode == "--record") {
+    session.duration = argc > 2 ? std::stoull(argv[2]) : 0;
+    if (!immediate)
+      out.start(true);
+  }
+  Hotkeys keys(c);
+  ULONGLONG next = 0, nextLevels = 0, nextCapture = 0, nextDisk = 0;
+  uint64_t remaining = 0, lastCount = 0;
   int ticks = 0;
   std::cout << "T-Rex Recorder / " << out.active << " / " << cap.method
             << std::endl;
-  while (!quit && (!end || GetTickCount64() < end)) {
-    MsgWaitForMultipleObjects(0, nullptr, FALSE, 50, QS_ALLINPUT);
-    audio.update();
-    auto cmd = pipe.read();
-    MSG msg;
-    auto handle = [&](J req) {
-      try {
-        auto op = req.value("cmd", "");
-        if (op == "toggle") {
-          if (out.rec)
-            out.stop();
-          else
-            out.start();
-        } else if (op == "save")
-          out.save();
-        else if (op == "mute")
-          obs_source_set_muted(audio.mic.get(),
-                               !obs_source_muted(audio.mic.get()));
-        else if (op == "system")
-          obs_source_set_muted(audio.desktop.get(),
-                               !obs_source_muted(audio.desktop.get()));
-        else if (op == "camera")
-          webcam();
-        else if (op == "preset") {
+  auto report = [&](const std::exception &e) {
+    std::cerr << e.what() << "\n";
+    pipe.send({{"error", e.what()}});
+    next = 0;
+  };
+  auto handle = [&](const J &req) {
+    next = 0;
+    try {
+      auto op = req.value("cmd", "");
+      if (op == "toggle") {
+        session.toggle(GetTickCount64());
+      } else if (op == "pause") {
+        check(out.recording(), "Start recording before pausing");
+        out.pause(!out.paused());
+      } else if (op == "bookmark") {
+        session.mark(req.value("text", ""));
+      } else if (op == "schedule") {
+        session.timer.set(req.at("start").get<string>(),
+                          req.at("stop").get<string>(), bool(out.rec),
+                          std::time(nullptr));
+      } else if (op == "hotkey") {
+        auto name = req.at("action").get<string>();
+        int vk = boundedNumber(req.at("key"), VK_BACK, 254);
+        keys.assign(name, vk);
+        prefs.save({{name, vk}});
+      } else if (op == "option") {
+        auto name = req.at("key").get<string>();
+        const auto &value = req.at("value");
+        if (name == "audioOnly") {
+          check(!out.rec, "Finish recording before changing recording type");
+          session.audioOnly = value.get<bool>();
+          nextDisk = 0;
+        } else if (name == "countdown") {
+          session.countdown = boundedNumber(value, 0, 60);
+        } else if (name == "duration") {
+          session.duration = boundedNumber(value, 0, 86400);
+        } else if (name == "highlight") {
+          highlight = value.get<bool>();
+        } else if (name == "zoom") {
+          zoom = value.get<bool>();
+        } else if (name == "blur") {
+          bool enabled = value.get<bool>();
+          if (camera)
+            camera->setBlur(enabled);
+          blur = enabled;
+        } else {
+          throw std::runtime_error("Unknown recording option");
+        }
+        prefs.save({{name, value}});
+      } else if (op == "micProfile") {
+        auto profile = req.at("value").get<string>();
+        audio.setProfile(profile);
+        prefs.save({{"micProfile", profile}});
+      } else if (op == "device") {
+        bool mic = req.at("mic").get<bool>();
+        auto id = req.at("id").get<string>();
+        audio.setDevice(mic, id);
+        prefs.save({{mic ? "micDevice" : "systemDevice", id}});
+      } else if (op == "save") {
+        out.save();
+      } else if (op == "mute") {
+        bool muted = !obs_source_muted(audio.mic.get());
+        obs_source_set_muted(audio.mic.get(), muted);
+        prefs.save({{"mute", muted}});
+      } else if (op == "system") {
+        bool audible = obs_source_muted(audio.desktop.get());
+        obs_source_set_muted(audio.desktop.get(), !audible);
+        prefs.save({{"system", audible}});
+      } else if (op == "camera") {
+        webcam();
+      } else if (op == "frame") {
+        auto name = req.at("name").get<string>();
+        auto found = std::find(cameraFrames.begin(), cameraFrames.end(), name);
+        check(found != cameraFrames.end(), "Unknown camera frame");
+        frameIndex = int(found - cameraFrames.begin());
+        if (camera)
+          camera->setStyle(frameIndex);
+        prefs.save({{"cameraFrame", name}});
+      } else if (op == "folder") {
+        auto text = req.at("path").get<string>();
+        check(!text.empty() && text.find('\0') == string::npos,
+              "Invalid folder");
+        out.setFolder(fs::path(reinterpret_cast<const char8_t *>(text.c_str())));
+        nextDisk = 0;
+      } else if (op == "fps" || op == "resolution" || op == "preset") {
+        if (op == "fps") {
+          int rate = req.at("value").get<int>();
+          check(rate == 30 || rate == 60, "Choose 30 or 60 fps");
+          if (rate != out.encodedFps)
+            out.configure(out.sharp, false, rate);
+        } else if (op == "resolution") {
+          int height = req.at("height").get<int>();
+          check(height == 720 || height == 1080, "Choose 720p or 1080p");
+          if (height != out.encodedHeight)
+            out.configure(out.sharp, false, out.encodedFps, height);
+        } else {
           out.configure(req.at("sharp").get<bool>());
           obs_source_set_volume(audio.desktop.get(),
-                                out.sharp ? 1.f
-                                          : c.value("desktopGain", 0.72f));
-        } else if (op == "overlay")
-          pipe.send({{"overlay", true}});
-        else if (op == "list") {
-          list = targets();
-          pipe.send({{"targets", list}});
-        } else if (op == "select") {
-          auto t = list.at(req.at("index").get<size_t>());
-          cap.select(t);
-          selected = t;
-          if (camera)
-            camera->attach(cap.scene.get());
-        } else if (op == "quit")
-          quit = true;
-        next = 0;
-      } catch (std::exception &e) {
-        std::cerr << e.what() << "\n";
-        pipe.send({{"error", e.what()}});
+                                out.sharp ? 1.f : c.value("desktopGain", 0.72f));
+        }
+        nextDisk = 0;
+        prefs.save({{"sharp", out.sharp}, {"encodedFps", out.encodedFps},
+                    {"encodedHeight", out.encodedHeight}});
+      } else if (op == "overlay") {
+        pipe.send({{"overlay", true}});
+      } else if (op == "list") {
+        list = targets();
+        auto sources = audio.devices();
+        sources["targets"] = list;
+        pipe.send(std::move(sources));
+      } else if (op == "select") {
+        const auto &target = list.at(req.at("index").get<size_t>());
+        if (req.value("region", false))
+          cap.region(target);
+        else
+          applySelection(target);
+      } else if (op == "quit") {
+        quit = true;
       }
-    };
+    } catch (const std::exception &e) {
+      report(e);
+    }
+  };
+  while (!quit && (mode != "--record" || out.rec)) {
+    MsgWaitForMultipleObjects(0, nullptr, FALSE, 15, QS_ALLINPUT);
+    auto cmd = pipe.read();
     if (cmd.is_object())
       handle(cmd);
+    MSG msg;
     while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-      if (msg.message == WM_HOTKEY && msg.wParam >= 1 && msg.wParam <= 4)
-        handle({{"cmd", commands[msg.wParam - 1]}});
-      else
+      if (msg.message == WM_HOTKEY) {
+        if (auto name = keys.command(msg.wParam))
+          handle({{"cmd", name}});
+      } else {
         DispatchMessageW(&msg);
+      }
+    }
+    if (quit)
+      break;
+    try {
+      if (auto region = cap.takeRegion(); region.is_object()) {
+        applySelection(region);
+        next = 0;
+      }
+    } catch (const std::exception &e) {
+      report(e);
     }
     auto now = GetTickCount64();
-    if (now >= next) {
-      next = now + 1000;
-      if (out.rec)
+    if (now >= nextCapture) {
+      nextCapture = now + 30;
+      cap.tick(highlight, zoom);
+      audio.update();
+    }
+    if (pipe.connected && now >= nextLevels) {
+      nextLevels = now + 80;
+      pipe.send(audio.levels());
+    }
+    try {
+      auto wall = session.timer.start.when || session.timer.stop.when
+                      ? std::time(nullptr)
+                      : std::time_t{};
+      if (session.tick(now, wall))
+        next = 0;
+    } catch (const std::exception &e) {
+      report(e);
+    }
+    auto counting = session.timer.counting(now);
+    if (counting != lastCount) {
+      lastCount = counting;
+      next = 0;
+    }
+    if (now < next)
+      continue;
+    next = now + 1000;
+    if (out.rec) {
+      try {
+        out.budget();
+        check(out.recording(), "Output stopped");
+      } catch (const std::exception &e) {
+        report(e);
         try {
-          out.budget();
-          check(out.recording(), "Output stopped");
-        } catch (std::exception &e) {
-          out.stop();
-          pipe.send({{"error", e.what()}});
+          session.finish();
+        } catch (const std::exception &stopError) {
+          report(stopError);
         }
+      }
+    }
+    if (out.rec || now >= nextDisk) {
+      remaining = out.remaining(session.audioOnly);
+      nextDisk = now + 5000;
+    }
+    J s = {
+        {"fps", obs_get_active_fps()},
+        {"ms", obs_get_average_frame_time_ns() / 1e6},
+        {"window", selected["window"]},
+        {"region", selected.contains("region")},
+        {"camera", bool(camera)},
+        {"folder", Output::utf8(out.dir)},
+        {"frame", cameraFrames[frameIndex]},
+        {"sharp", out.sharp},
+        {"encodedFps", out.encodedFps},
+        {"height", out.encodedHeight},
+        {"system", !obs_source_muted(audio.desktop.get())},
+        {"elapsed", out.elapsed()},
+        {"drops", obs_get_lagged_frames()},
+        {"encoder", out.active},
+        {"recording", out.recording()},
+        {"paused", out.paused()},
+        {"mute", obs_source_muted(audio.mic.get())},
+        {"audioOnly", session.audioOnly},
+        {"processAudio", c.contains("audioWindow")},
+        {"micDevice", c.value("micDevice", "default")},
+        {"systemDevice", c.value("systemDevice", "default")},
+        {"highlight", highlight},
+        {"zoom", zoom},
+        {"blur", blur},
+        {"blurStatus", camera ? camera->blurStatus() : "off"},
+        {"remaining", remaining},
+        {"diskWarning", remaining < 600 ? "Less than 10 minutes of storage left" : ""},
+        {"countdown", session.countdown},
+        {"counting", counting},
+        {"duration", session.duration},
+        {"scheduleStart", session.timer.start.text},
+        {"scheduleStop", session.timer.stop.text},
+        {"marks", session.notes.size()},
+        {"hotkeys", keys.keys},
+        {"hotkeyError", keys.error},
+        {"source", selected["name"]},
+        {"seconds", out.replaySeconds()},
+        {"replay", out.replayReady()}};
+    s.update(audio.profileStatus());
+    {
       std::lock_guard lock(out.mu);
-      J s = {
-          {"fps", obs_get_active_fps()},
-          {"ms", obs_get_average_frame_time_ns() / 1e6},
-          {"window", selected["window"]},
-          {"camera", bool(camera)},
-          {"sharp", out.sharp},
-          {"system", !obs_source_muted(audio.desktop.get())},
-          {"elapsed", out.recording() ? (now - out.recordStart) / 1000 : 0ULL},
-          {"drops", obs_get_lagged_frames()},
-          {"encoder", out.active},
-          {"recording", out.recording()},
-          {"mute", obs_source_muted(audio.mic.get())},
-          {"last", out.last},
-          {"source", selected["name"]},
-          {"seconds",
-           std::min((now - out.started) / 1000, c.value("seconds", 60ULL))},
-          {"replay", out.replay && obs_output_active(out.replay.get())}};
+      s["last"] = out.last;
+      s["recovery"] = out.recovery;
       if (!out.error.empty()) {
         s["error"] = out.error;
-        out.error.clear();
+        if (pipe.connected)
+          out.error.clear();
       }
-      pipe.send(s);
-      if (ticks++ % 5 == 0)
-        std::cout << s.dump() << std::endl;
     }
+    if (ticks++ % 5 == 0)
+      std::cout << s.dump(-1, ' ', false, J::error_handler_t::replace)
+                << std::endl;
+    pipe.send(std::move(s));
   }
-  out.stop();
+  session.finish();
   return 0;
 } catch (std::exception &e) {
   std::cerr << "T-Rex: " << e.what() << "\n";
