@@ -31,6 +31,12 @@ struct Output {
   bool soundOnly = false;
   static constexpr int audioKbps = 160;
   bool sharp = false;
+  bool saver = false;
+  int videoRate(bool demo, bool economy, int height) const {
+    if (economy)
+      return height <= 720 ? 1600 : 2800;
+    return demo ? cfg.value("demoKbps", 18000) : cfg.value("kbps", 5000);
+  }
   int encodedFps = 0;
   int encodedHeight = 0;
   J replayOptions;
@@ -109,7 +115,7 @@ struct Output {
       dir = folder;
       checkedAt = 0;
       replayOptions["directory"] = utf8(dir / "pending");
-      configure(sharp, false, encodedFps);
+      configure(sharp, false, encodedFps, encodedHeight, saver);
     };
     try {
       switchTo(next);
@@ -159,7 +165,7 @@ struct Output {
               {"max_size_mb", std::clamp(c.value("memoryMB", 256), 32, 1536)}});
     replayOptions = j;
     configure(c.value("sharp", false), immediate, c.value("encodedFps", 0),
-              c.value("encodedHeight", 0));
+              c.value("encodedHeight", 0), c.value("saver", false));
     if (!interrupted.empty()) {
       recovery = "Checking interrupted recordings…";
       recoveryThread = std::thread([this, root, files = std::move(interrupted)] {
@@ -177,7 +183,7 @@ struct Output {
       static_cast<Output *>(data)->frameStamp.store(time->cts);
   }
   void configure(bool demo, bool immediate = false, int requested = 0,
-                 int height = 0) {
+                 int height = 0, bool economy = false) {
     check(!rec, "Stop recording before switching presets");
     int base = cfg.value("fps", 60);
     int canvasHeight = cfg.value("height", 1080);
@@ -201,9 +207,10 @@ struct Output {
       if (std::find(ids.begin(), ids.end(), J(id)) == ids.end())
         continue;
       auto v = settings({{"rate_control", "CBR"},
-                         {"bitrate", demo ? c.value("demoKbps", 18000)
-                                          : c.value("kbps", 5000)},
-                         {"keyint_sec", 1}});
+                         {"bitrate", videoRate(demo, economy, height)},
+                         {"keyint_sec", economy ? 2 : 1}});
+      if (economy && id == "h264_texture_amf")
+        obs_data_set_int(v.get(), "bf", 0);
       video.reset(
           obs_video_encoder_create(id.c_str(), "Video", v.get(), nullptr));
       if (!video)
@@ -221,8 +228,17 @@ struct Output {
         continue;
       replay = make("replay_buffer", replayOptions);
       frameStamp = 0;
-      if (rate != base)
+      if (rate != base && !economy)
         obs_output_add_packet_callback(replay.get(), stamp, this);
+      // Validate hardware availability before committing to an idle encoder.
+      // A direct recording already validates it in startSink.
+      if (economy && !immediate) {
+        if (!obs_output_start(replay.get())) {
+          replay.reset();
+          continue;
+        }
+        stopSink(replay);
+      }
       if (immediate) {
         budget();
         try {
@@ -232,13 +248,17 @@ struct Output {
           continue;
         }
       }
-      if (obs_output_start(replay.get())) {
+      if (economy || obs_output_start(replay.get())) {
+        saver = economy;
         sharp = demo;
         encodedFps = rate;
         encodedHeight = height;
         active = id;
         started = GetTickCount64();
-        signal_handler_connect(obs_output_get_signal_handler(replay.get()),
+        if (economy)
+          replay.reset();
+        else
+          signal_handler_connect(obs_output_get_signal_handler(replay.get()),
                                "saved", saved, this);
         return;
       }
@@ -368,14 +388,15 @@ struct Output {
     } catch (const fs::filesystem_error &) {
       return 0;
     }
-    auto videoKbps = audioOnly ? 0 : (sharp ? cfg.value("demoKbps", 18000)
-                                            : cfg.value("kbps", 5000));
+    auto videoKbps = audioOnly ? 0 : videoRate(sharp, saver, encodedHeight);
     auto kbps = std::max(0, videoKbps) + audioKbps * (audio[1] ? 2 : 1);
     // Include headroom for container overhead and small bitrate excursions.
     return bytesLeft / (uint64_t(kbps) * 125 * 105 / 100);
   }
 
   void resumeReplay() {
+    if (!replay)
+      return;
     frameStamp = 0;
     if (obs_output_start(replay.get()))
       started = GetTickCount64();
@@ -441,6 +462,10 @@ struct Output {
       auto j = mux();
       j["path"] = utf8(file);
       auto next = make("ffmpeg_muxer", j);
+      if (!replay || !obs_output_active(replay.get())) {
+        frameStamp = 0;
+        obs_output_add_packet_callback(next.get(), stamp, this);
+      }
       startSink(next);
       rec = std::move(next);
     }

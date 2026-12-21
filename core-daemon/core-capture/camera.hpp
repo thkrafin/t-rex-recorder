@@ -8,6 +8,15 @@ struct Camera {
   std::unique_ptr<obs_display_t, Drop<obs_display_destroy>> display;
   obs_sceneitem_t *item = nullptr;
   HWND hwnd = nullptr;
+  HWND foreground = nullptr;
+  void keepVisible() {
+    HWND active = GetForegroundWindow();
+    if (!active || active == foreground || !hwnd || sizing)
+      return;
+    foreground = active;
+    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+  }
   int side = 184;
   int pixels = 0;
   bool sizing = false;
@@ -233,7 +242,7 @@ struct Camera {
     hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                            cls.lpszClassName, L"T-Rex Camera", WS_POPUP,
                            GetSystemMetrics(SM_CXSCREEN) - side - 24,
-                           GetSystemMetrics(SM_CYSCREEN) - side - 80, side,
+                           24, side,
                            side, nullptr, nullptr, cls.hInstance, nullptr);
     check(hwnd, "camera preview");
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));

@@ -87,7 +87,7 @@ pub(super) fn fit(size: egui::Vec2, scale: f32) {
     let hwnd = DOCK.load(SeqCst);
     let w = (size.x * scale).round() as i32;
     let h = (size.y * scale).round() as i32;
-    let diameter = (44. * scale).round() as i32;
+    let diameter = (28. * scale).round() as i32;
     let mut info = MonitorInfo { size: std::mem::size_of::<MonitorInfo>() as u32, ..Default::default() };
     let mut rect = Rect::default();
     unsafe {

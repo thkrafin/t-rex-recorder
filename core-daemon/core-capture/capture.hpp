@@ -81,6 +81,13 @@ struct Runtime {
     for (string id :
          {"win-capture", "win-wasapi", "image-source", "win-dshow",
           "obs-filters", "obs-ffmpeg", "obs-nvenc", "obs-qsv11", "obs-x264"}) {
+      if (id == "obs-nvenc") {
+        wchar_t system[MAX_PATH]{};
+        if (GetSystemDirectoryW(system, MAX_PATH) &&
+            GetFileAttributesW((fs::path(system) / "nvEncodeAPI64.dll").c_str()) ==
+                INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND)
+          continue;
+      }
       auto dir = fs::absolute("../../core/" + id);
       obs_module_t *m = nullptr;
       if (obs_open_module(&m, (dir / (id + ".dll")).string().c_str(),

@@ -21,7 +21,7 @@ fn drag(ui: &mut Ui, width: f32) -> Rect {
 impl Panel {
     fn source(&mut self, ui: &mut Ui) {
         let open = self.pane == Pane::Sources;
-        let (r, b) = hit(ui, 116., 34., if open { ACTIVE } else { Color::from_white_alpha(11) });
+        let (r, b) = hit(ui, 116., 34., if open { ACTIVE } else { Color::from_rgb(36, 42, 54) });
         let name = self.status["source"].as_str().filter(|s| !s.is_empty()).unwrap_or("Source");
         let audio = self.status["audioOnly"] == true;
         let icon = if audio { Icon::Sound } else if self.status["window"] == true { Icon::Window } else { Icon::Screen };
@@ -34,7 +34,7 @@ impl Panel {
         let mut label = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Min)));
         label.set_clip_rect(area.intersect(ui.clip_rect()));
         label.add(egui::Label::new(egui::RichText::new(if audio { "Audio only" } else { name }).font(bold(13.))).truncate().selectable(false));
-        let sub = if self.status["replay"] == true { "Replay on" } else { "Replay off" };
+        let sub = if self.status["saver"] == true { "Space Saver" } else if self.status["replay"] == true { "Replay on" } else { "Replay off" };
         ui.painter().text(area.left_bottom() - vec2(0., 2.), Align2::LEFT_BOTTOM, sub, egui::FontId::proportional(11.),
             if self.status["replay"] == true { MINT } else { MUTED });
         if b.on_hover_text(format!("{name}\nChoose display, window or region")).clicked() {

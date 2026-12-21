@@ -43,7 +43,8 @@ Recording is resumable: pause and resume from the dock or Alt+F7; paused time is
 | Bookmark | Alt+B (timestamped note saved beside the recording) |
 | Minimize / hide / restore | `−` minimizes to the taskbar. The chevron menu (▼) offers **Minimize to taskbar**, **Hide to tray**, and **Quit** — Hide to tray is distinct from `−` minimize. Alt+Z or a click on the tray dinosaur restores it. |
 | Auto-hide | **Advanced → Hide when recording**. The dock returns when recording stops unless you manually changed its visibility. Hotkeys and webcam stay active. |
-| Choose monitor/window | Screen or Window |
+| Choose monitor/window | Open the source picker. For a region, choose Draw area, drag a rectangle, then resize from its edges or corners. Press Enter or click the size banner to apply. Esc cancels. |
+| Games | Use borderless fullscreen for the top-right webcam preview. Exclusive fullscreen can hide Windows overlays. The recorder composites the webcam separately. |
 | Webcam | Cam, then drag the center to move. Drag the lower-right edge or scroll to resize (96–480 px); right-click to mirror. |
 | Webcam frame | **Camera → Webcam frame**: Plain circle, Nord blue ring, Gruvbox amber double border, or Tokyo Night violet-gradient rounded square. Live changes also appear in recordings. Set `"cameraFrame":"Nord"` in `settings.json` to change the startup default. |
 | Class / Sharp Demo | **Recording** tab, while stopped. Switching resets replay. |
@@ -101,6 +102,12 @@ $env:Path="$PWD\cmake-3.31.6-windows-x86_64\bin;$PWD\llvm-mingw-20240619-ucrt-x8
 cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_RC_COMPILER=windres -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
+
+### Smaller recordings
+
+Choose **Recording → Space Saver** for slides, code and lectures. Start at 1080p / 30 fps (~1.33 GB/hour), or use 720p / 30 fps (~0.79 GB/hour) for larger text. Estimates include one 160 kbps audio track. The lower H.264 bitrate can soften fast scrolling and motion. Use Class or Sharp demo for motion or instant replay.
+
+Space Saver checks the encoder at startup, then releases the replay buffer and stops idle encoding. Capture and audio monitoring remain active. For voice-only sessions select Audio only as well (~72 MB/hour).
 
 ## Settings and diagnostics
 

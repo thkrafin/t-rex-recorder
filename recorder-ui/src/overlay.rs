@@ -82,6 +82,7 @@ fn publication<'a>(previous: Option<&str>, packet: &'a Value) -> Option<&'a str>
 fn listen(mut input: File, ctx: egui::Context, inbox: Arc<Mutex<Inbox>>) {
     use std::ptr::null_mut;
     let mut recording = false;
+    let mut last_levels = None;
     let mut previous: Option<String> = None;
     let mut data = Vec::new();
     loop {
@@ -117,7 +118,11 @@ fn listen(mut input: File, ctx: egui::Context, inbox: Arc<Mutex<Inbox>>) {
         if packet["targets"].is_array() {
             pending.devices = Some(packet);
         } else if let (Some(mic), Some(system)) = (packet["micLevel"].as_f64(), packet["systemLevel"].as_f64()) {
-            pending.levels = Some([mic as f32, system as f32]);
+            let levels = [mic as f32, system as f32];
+            let steps = levels.map(|v| (v * 100.).ceil() as u8);
+            pending.levels = Some(levels);
+            if last_levels == Some(steps) { continue; }
+            last_levels = Some(steps);
         } else if packet["recording"].is_boolean() || packet["last"].is_string() {
             // Full status packet: daemon sends it every frame. `last` is
             // present but empty until the first recording is saved; a

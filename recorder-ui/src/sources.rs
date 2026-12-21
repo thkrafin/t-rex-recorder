@@ -323,7 +323,7 @@ impl Sources {
             ui.horizontal(|ui| {
                 ui.strong(heading);
                 if !window {
-                    ui.label(egui::RichText::new("Select a full display or draw an area").color(MUTED).size(12.));
+                    ui.label(egui::RichText::new("Draw an area, drag its edges, then press Enter to apply.").color(MUTED).size(12.));
                 }
             });
             while group.peek().is_some() {

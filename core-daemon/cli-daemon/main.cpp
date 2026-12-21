@@ -109,6 +109,19 @@ int main(int argc, char **argv) try {
     return 0;
   }
   if (mode == "--self-test") {
+    {
+      CaptureGuide guide;
+      guide.screen = {0, 0, 1920, 1080};
+      guide.area = {100, 100, 600, 500};
+      guide.edgeX = 1;
+      guide.edgeY = -1;
+      guide.move(MAKELPARAM(900, 40));
+      check(guide.area.right == 900 && guide.area.top == 40 &&
+            guide.area.left == 100 && guide.area.bottom == 500, "Resize corner");
+      guide.move(MAKELPARAM(102, 499));
+      check(guide.valid() && guide.area.right == 132 && guide.area.top == 468,
+            "Resize must respect minimum size");
+    }
     auto scene = own<obs_scene_release>(obs_scene_create_private("Test"));
     auto bg =
         source("color_source_v3", "Backdrop",
@@ -117,6 +130,11 @@ int main(int argc, char **argv) try {
     obs_set_output_source(0, obs_scene_get_source(scene.get()));
     Camera test;
     test.open(scene.get(), root, true);
+    test.keepVisible();
+    RECT bubble{};
+    check(GetWindowRect(test.hwnd, &bubble) && bubble.top == 24 &&
+              (GetWindowLongPtrW(test.hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST),
+          "Camera preview should start at the top and stay above ordinary windows");
     Output output(testRoot, c, false, true);
     auto t = GetTickCount64();
     for (int i = 0; i < 150; i++) {
@@ -197,6 +215,19 @@ int main(int argc, char **argv) try {
       output.stop();
     }
     testNotesAndRecovery(output, root, testRoot);
+    output.configure(false, false, 30, 1080, true);
+    check(!output.replay && output.saver, "Saver must release replay");
+    output.start();
+    Sleep(1600);
+    output.pause(true);
+    auto boundary = output.elapsed();
+    Sleep(1050);
+    output.pause(false);
+    Sleep(1600);
+    output.stop();
+    checkResumedMedia(root, output.recorded, false, double(boundary));
+    output.configure(false);
+    check(output.replayReady(), "Class must restore replay after Saver");
     checkMicProfiles(c);
     return 0;
   }
@@ -343,19 +374,20 @@ int main(int argc, char **argv) try {
           int rate = req.at("value").get<int>();
           check(rate == 30 || rate == 60, "Choose 30 or 60 fps");
           if (rate != out.encodedFps)
-            out.configure(out.sharp, false, rate);
+            out.configure(out.sharp, false, rate, out.encodedHeight, out.saver);
         } else if (op == "resolution") {
           int height = req.at("height").get<int>();
           check(height == 720 || height == 1080, "Choose 720p or 1080p");
           if (height != out.encodedHeight)
-            out.configure(out.sharp, false, out.encodedFps, height);
+            out.configure(out.sharp, false, out.encodedFps, height, out.saver);
         } else {
-          out.configure(req.at("sharp").get<bool>());
+          bool demo = req.at("sharp").get<bool>();
+          out.configure(demo, false, 0, 0, !demo && req.value("saver", false));
           obs_source_set_volume(audio.desktop.get(),
                                 out.sharp ? 1.f : c.value("desktopGain", 0.72f));
         }
         nextDisk = 0;
-        prefs.save({{"sharp", out.sharp}, {"encodedFps", out.encodedFps},
+        prefs.save({{"sharp", out.sharp}, {"saver", out.saver}, {"encodedFps", out.encodedFps},
                     {"encodedHeight", out.encodedHeight}});
       } else if (op == "overlay") {
         pipe.send({{"overlay", true}});
@@ -378,7 +410,7 @@ int main(int argc, char **argv) try {
     }
   };
   while (!quit && (mode != "--record" || out.rec)) {
-    MsgWaitForMultipleObjects(0, nullptr, FALSE, 15, QS_ALLINPUT);
+    MsgWaitForMultipleObjects(0, nullptr, FALSE, 30, QS_ALLINPUT);
     auto cmd = pipe.read();
     if (cmd.is_object())
       handle(cmd);
@@ -405,10 +437,12 @@ int main(int argc, char **argv) try {
     if (now >= nextCapture) {
       nextCapture = now + 30;
       cap.tick(highlight, zoom);
+      if (camera)
+        camera->keepVisible();
       audio.update();
     }
     if (pipe.connected && now >= nextLevels) {
-      nextLevels = now + 80;
+      nextLevels = now + 120;
       pipe.send(audio.levels());
     }
     try {
@@ -454,6 +488,11 @@ int main(int argc, char **argv) try {
         {"folder", Output::utf8(out.dir)},
         {"frame", cameraFrames[frameIndex]},
         {"sharp", out.sharp},
+        {"saver", out.saver},
+        {"classKbps", out.videoRate(false, false, out.encodedHeight)},
+        {"demoKbps", out.videoRate(true, false, out.encodedHeight)},
+        {"saverKbps", out.videoRate(false, true, out.encodedHeight)},
+        {"audioKbps", Output::audioKbps * (out.audio[1] ? 2 : 1)},
         {"encodedFps", out.encodedFps},
         {"height", out.encodedHeight},
         {"system", !obs_source_muted(audio.desktop.get())},

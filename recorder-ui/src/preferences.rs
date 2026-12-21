@@ -193,17 +193,26 @@ impl Panel {
         let fps = self.status["encodedFps"].as_u64().unwrap_or(30);
         ui.add_enabled_ui(editable && video, |ui| {
             ui.horizontal(|ui| {
-                let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.;
-                for (sharp, name, rate, size) in [(false, "Class & meetings", 30, "2.3"), (true, "Sharp demo", 60, "8.2")] {
-                    let selected = self.status["sharp"] == sharp && fps == rate;
-                    let (r, button) = hit(ui, width, 73., if selected { ACTIVE } else { Color::from_white_alpha(13) });
+                let width = (ui.available_width() - 2. * ui.spacing().item_spacing.x) / 3.;
+                let audio = self.status["audioKbps"].as_u64().unwrap_or(160);
+                for (sharp, saver, name, rate, key, fallback) in [
+                    (false, true, "Space Saver", 30, "saverKbps", if height == 720 {1600} else {2800}),
+                    (false, false, "Class & meetings", 30, "classKbps", 5000),
+                    (true, false, "Sharp demo", 60, "demoKbps", 18000),
+                ] {
+                    let selected = (self.status["sharp"] == true) == sharp && (self.status["saver"] == true) == saver;
+                    let size = (self.status[key].as_u64().unwrap_or(fallback) + audio) as f64 * 0.00045;
+                    let (r, button) = hit(ui, width, 78., if selected { ACTIVE } else { Color::from_rgb(36, 42, 54) });
                     let p = ui.painter();
                     let text = if selected { MINT } else { TEXT };
-                    p.text(r.min + vec2(15., 12.), Align2::LEFT_TOP, name, bold(16.), text);
-                    p.text(r.min + vec2(15., 39.), Align2::LEFT_TOP,
-                        format!("{height}p   ·   {rate} fps   ·   ~{size} GB / h"), egui::FontId::proportional(13.), MUTED);
-                    if selected { draw(p, Icon::Check, r.right_top() + vec2(-22., 23.), MINT); }
-                    if button.clicked() && !selected { self.send(json!({"cmd":"preset", "sharp":sharp})); }
+                    p.text(r.min + vec2(11., 8.), Align2::LEFT_TOP, name, bold(14.), text);
+                    let shown = if selected { fps } else { rate };
+                    p.text(r.min + vec2(11., 30.), Align2::LEFT_TOP,
+                        format!("{height}p  ·  {shown} fps"), egui::FontId::proportional(12.), MUTED);
+                    p.text(r.min + vec2(11., 50.), Align2::LEFT_TOP,
+                        format!("~{size:.1} GB / hour"), bold(12.), text);
+                    if selected { draw(p, Icon::Check, r.right_top() + vec2(-16., 18.), MINT); }
+                    if button.clicked() && (!selected || fps != rate) { self.send(json!({"cmd":"preset", "sharp":sharp,"saver":saver})); }
                 }
             });
             group(ui, |ui| {
@@ -233,7 +242,10 @@ impl Panel {
                 if !video { help(ui, "Audio only saves a smaller AAC recording (~72 MB / h)."); }
             });
         });
-        if editable { help(ui, "Changing video settings or folder resets the replay buffer."); }
+        if editable && video {
+            help(ui, if self.status["saver"] == true { "Space Saver: replay off. Use 30 fps for clearer text at this bitrate." }
+                else { "Space Saver turns off instant replay to reduce idle CPU and memory use." });
+        }
         else { help(ui, "Stop recording or cancel the countdown to change video settings."); }
         group(ui, |ui| {
             self.option(ui, "highlight", "Highlight cursor");
@@ -376,7 +388,9 @@ impl Panel {
             if ui.add_enabled(saveable, egui::Button::new(format!("Save replay    {}", self.shortcut("save")))).clicked() {
                 self.send(json!({"cmd":"save"}));
             }
-            if self.status["paused"] == true {
+            if self.status["saver"] == true {
+                help(ui, "Choose Class & meetings or Sharp demo under Recording to enable instant replay.");
+            } else if self.status["paused"] == true {
                 help(ui, "Resume recording to save a replay.");
             } else if self.status["audioOnly"] == true {
                 help(ui, "Audio-only recordings have no replay buffer. Turn off Audio only to enable replay.");

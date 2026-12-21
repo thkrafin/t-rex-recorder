@@ -11,6 +11,8 @@ struct CaptureGuide {
   HWND hwnd = nullptr;
   RECT screen{}, area{};
   POINT start{};
+  int edgeX = 0, edgeY = 0;
+  mutable RECT confirm{};
   bool interactive = false, dragging = false, accepted = false;
   static constexpr LONG minimum = 32;
 
@@ -27,6 +29,7 @@ struct CaptureGuide {
     screen = bounds;
     interactive = picker;
     dragging = accepted = false;
+    confirm = {};
     area = {};
     WNDCLASSW wc{};
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -77,19 +80,21 @@ struct CaptureGuide {
     int unit = std::max(1, MulDiv(2, GetDpiForWindow(hwnd), 96));
     RECT outline = box;
     if (interactive) {
-      if (dragging) {
+      if (dragging || valid()) {
         outline = area;
         SetDCBrushColor(dc, clear);
         FillRect(dc, &outline, brush);
         SetDCBrushColor(dc, mint);
         FrameRect(dc, &outline, brush);
       }
-      std::wstring message = dragging
+      std::wstring message = dragging || valid()
           ? std::to_wstring(area.right - area.left) + L" × " +
                 std::to_wstring(area.bottom - area.top) + L" px"
           : L"Drag to select an area     ·     Esc to cancel";
       if (dragging && !valid())
         message += L"     ·     Minimum 32 × 32";
+      if (!dragging && valid())
+        message += L"   ·   Drag edges to resize   ·   Click here or Enter to apply   ·   Esc";
       auto font = CreateFontW(-8 * unit, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE,
                               FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                               CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
@@ -98,8 +103,9 @@ struct CaptureGuide {
       SIZE size{};
       GetTextExtentPoint32W(dc, message.c_str(), int(message.size()), &size);
       LONG x = (box.right - size.cx) / 2;
-      LONG y = dragging && area.top < 36 * unit ? box.bottom - 26 * unit
+      LONG y = (dragging || valid()) && area.top < 36 * unit ? box.bottom - 26 * unit
                                                : 16 * unit;
+      confirm = {x - 9 * unit, y - 5 * unit, x + size.cx + 9 * unit, y + size.cy + 5 * unit};
       auto pen = SelectObject(dc, GetStockObject(NULL_PEN));
       auto bg = SelectObject(dc, brush);
       SetDCBrushColor(dc, RGB(4, 11, 17));
@@ -112,7 +118,7 @@ struct CaptureGuide {
       SelectObject(dc, bg);
       SelectObject(dc, old);
       DeleteObject(font);
-      if (!dragging)
+      if (!dragging && !valid())
         return;
     }
     if (outline.right - outline.left < minimum ||
@@ -143,12 +149,30 @@ struct CaptureGuide {
   bool valid() const {
     return area.right - area.left >= minimum && area.bottom - area.top >= minimum;
   }
+  void edges(POINT p) {
+    edgeX = edgeY = 0;
+    RECT hit = area;
+    int margin = MulDiv(10, GetDpiForWindow(hwnd), 96);
+    InflateRect(&hit, margin, margin);
+    if (!valid() || !PtInRect(&hit, p))
+      return;
+    edgeX = abs(p.x - area.left) <= margin ? -1 : abs(p.x - area.right) <= margin ? 1 : 0;
+    edgeY = abs(p.y - area.top) <= margin ? -1 : abs(p.y - area.bottom) <= margin ? 1 : 0;
+  }
   void move(LPARAM l) {
     LONG x = std::clamp<LONG>(GET_X_LPARAM(l), 0, screen.right - screen.left);
     LONG y = std::clamp<LONG>(GET_Y_LPARAM(l), 0, screen.bottom - screen.top);
-    area = {std::min(start.x, x), std::min(start.y, y), std::max(start.x, x),
-            std::max(start.y, y)};
-    InvalidateRect(hwnd, nullptr, FALSE);
+    if (edgeX || edgeY) {
+      if (edgeX < 0) area.left = std::min(x, area.right - minimum);
+      if (edgeX > 0) area.right = std::max(x, area.left + minimum);
+      if (edgeY < 0) area.top = std::min(y, area.bottom - minimum);
+      if (edgeY > 0) area.bottom = std::max(y, area.top + minimum);
+    } else {
+      area = {std::min(start.x, x), std::min(start.y, y), std::max(start.x, x),
+              std::max(start.y, y)};
+    }
+    if (hwnd)
+      InvalidateRect(hwnd, nullptr, FALSE);
   }
   static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     auto self = reinterpret_cast<CaptureGuide *>(GetWindowLongPtrW(h, GWLP_USERDATA));
@@ -164,7 +188,24 @@ struct CaptureGuide {
       return 0;
     }
     if (self->interactive) {
+      POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+      if (!self->dragging && self->valid() &&
+          ((msg == WM_KEYDOWN && w == VK_RETURN) ||
+           (msg == WM_LBUTTONDOWN && PtInRect(&self->confirm, pt)))) {
+        self->accepted = true;
+        self->close();
+        return 0;
+      }
+      if (msg == WM_MOUSEMOVE && !self->dragging) {
+        self->edges(pt);
+        int x = self->edgeX, y = self->edgeY;
+        int cursor = self->valid() && PtInRect(&self->confirm, pt) ? 32649 :
+                     x && y ? (x == y ? 32642 : 32643) : x ? 32644 : y ? 32645 : 32515;
+        SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(cursor)));
+        return 0;
+      }
       if (msg == WM_LBUTTONDOWN) {
+        self->edges(pt);
         self->start = {GET_X_LPARAM(l), GET_Y_LPARAM(l)};
         SetCapture(h);
         self->dragging = GetCapture() == h;
@@ -176,10 +217,7 @@ struct CaptureGuide {
         if (msg == WM_LBUTTONUP) {
           self->dragging = false;
           ReleaseCapture();
-          if (self->valid()) {
-            self->accepted = true;
-            self->close();
-          }
+          InvalidateRect(h, nullptr, FALSE);
         }
         return 0;
       }

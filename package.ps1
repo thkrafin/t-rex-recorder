@@ -33,7 +33,7 @@ $setup = Join-Path $PSScriptRoot 'T-Rex-Recorder-Setup.exe'
 $clang = Join-Path $PSScriptRoot 'llvm-mingw-20240619-ucrt-x86_64\bin\clang++.exe'
 if (!(Test-Path -LiteralPath $clang)) { throw 'llvm-mingw toolchain is missing; run setup.ps1 first.' }
 if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'ffmpeg.exe'))) { throw 'ffmpeg.exe is missing beside this script.' }
-& $clang -O2 -std=c++20 -mwindows -static (Join-Path $PSScriptRoot 'installer.cpp') -o $stub -lshell32 -luser32
+& $clang -O2 -std=c++20 -mwindows -static (Join-Path $PSScriptRoot 'installer.cpp') build-icon.o -o $stub -lshell32 -luser32
 if ($LASTEXITCODE) { throw 'Installer stub build failed.' }
 try {
     if (Test-Path -LiteralPath $setup) { Remove-Item -LiteralPath $setup -Force }

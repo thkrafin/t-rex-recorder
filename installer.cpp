@@ -66,7 +66,7 @@ int run(const std::wstring &exe, const std::wstring &args) {
                       CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
     return -1;
   CloseHandle(pi.hThread);
-  WaitForSingleObject(pi.hProcess, 180000);
+  WaitForSingleObject(pi.hProcess, INFINITE);
   DWORD code = 1;
   GetExitCodeProcess(pi.hProcess, &code);
   CloseHandle(pi.hProcess);
@@ -174,16 +174,19 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
   DeleteFileW(zip.c_str());
 
   std::wstring entry = install + L"\\T-Rex Recorder.cmd";
-  if (!exists(entry)) {
-    // A still-running recorder locks its own files; if the app is already
-    // there, keep it and carry on instead of failing the user's day.
+  if (code != 0 || !exists(entry) || !exists(install + L"\\recorder-ui.exe")) {
     if (code == 0)
       return fail("The unpacked application is incomplete.");
     return fail("Unpacking the archive failed (is T-Rex Recorder still "
                 "running? Quit it and try again).");
   }
 
-  // ---- desktop shortcut, only when there is none ------------------------
+  auto ps = std::wstring(systemDir) + L"\\WindowsPowerShell\\v1.0\\powershell.exe";
+  if (run(ps, L"-NoProfile -ExecutionPolicy Bypass -File \"" + install +
+              L"\\stage-runtime.ps1\"") != 0)
+    return fail("Install OBS Studio 33.0.3 x64 in its default location, quit T-Rex Recorder and retry.");
+
+  // Use the installed binary for All apps and preserve existing desktop links.
   if (!noShortcut) {
     std::wstring desktop = env(L"TREX_SETUP_DESKTOP");
     wchar_t known[32768];
@@ -191,17 +194,19 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr,
                                    SHGFP_TYPE_CURRENT, known)))
       desktop = known;
-    std::wstring link = desktop + L"\\T-Rex Recorder.lnk";
-    if (!desktop.empty() && !exists(link)) {
-      std::wstring script =
-          L"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('" + link +
-          L"');$s.TargetPath='" + entry + L"';$s.WorkingDirectory='" +
-          install + L"';$s.IconLocation='" + install +
-          L"\\assets\\logo.ico';$s.Save()";
-      run(std::wstring(systemDir) +
-              L"\\WindowsPowerShell\\v1.0\\powershell.exe",
-          L"-NoProfile -ExecutionPolicy Bypass -Command \"" + script + L"\"");
-    }
+    SetEnvironmentVariableW(L"TREX_INSTALL", install.c_str());
+    SetEnvironmentVariableW(L"TREX_DESKTOP", desktop.c_str());
+    if (run(ps, LR"ps(-NoProfile -Command "$ErrorActionPreference='Stop';
+      $root=$env:TREX_INSTALL; $shell=New-Object -ComObject WScript.Shell;
+      function Link($dir) {
+        $s=$shell.CreateShortcut((Join-Path $dir 'T-Rex Recorder.lnk'));
+        $s.TargetPath=Join-Path $root 'recorder-ui.exe';
+        $s.WorkingDirectory=$root;
+        $s.IconLocation=(Join-Path $root 'assets\logo.ico')+',0'; $s.Save()
+      }
+      if (!$env:TREX_SETUP_DESKTOP) { Link ([Environment]::GetFolderPath('Programs')) }
+      if ($env:TREX_DESKTOP -and !(Test-Path -LiteralPath (Join-Path $env:TREX_DESKTOP 'T-Rex Recorder.lnk'))) { Link $env:TREX_DESKTOP }")ps") != 0)
+      return fail("Windows could not create the recorder shortcuts.");
   }
 
   // ---- go ---------------------------------------------------------------
